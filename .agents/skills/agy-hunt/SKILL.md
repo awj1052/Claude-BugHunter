@@ -25,8 +25,10 @@ to Google Antigravity (AGY) using native AGY tools (`run_workflow`,
 
 ## Two Execution Modes
 
-### Mode A — Interactive Single-Target Hunt (Fastest for `localhost`)
-When testing a single local server or a few endpoints:
+### Mode A — Direct / Subagent Hunt (Recommended & Default for `localhost`)
+Run the 4-phase loop directly in the current conversation using `read_file`,
+`run_command` (`curl`), and optionally `invoke_subagent` (no `run_workflow` /
+`finish`-tool requirement):
 
 1. **Recon & Surface Map**:
    - If source code is in the workspace, inspect routes, auth middleware, DB queries,
@@ -44,8 +46,8 @@ When testing a single local server or a few endpoints:
    - Load `report-writing` (or `redteam-report-template`) and produce a concise
      remediation-ready summary with exact `curl` PoCs.
 
-### Mode B — Parallel Autonomous Workflow (`run_workflow`)
-When the user wants a full `/autopilot`-style multi-agent sweep:
+### Mode B — Parallel Workflow (`run_workflow`, Optional)
+Only use when the user explicitly asks for `run_workflow` / `agy_autopilot.py`:
 
 Run `run_workflow` with `ScriptPath` pointing to
 `C:/playground/Claude-BugHunter/.agents/workflows/agy_autopilot.py` and `Args`:
