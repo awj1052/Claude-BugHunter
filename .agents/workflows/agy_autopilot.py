@@ -40,6 +40,26 @@ DEFAULT_TRACKS = [
 
 tracks = args.get("tracks") or DEFAULT_TRACKS
 
+FINISH_RULE = (
+    "MANDATORY COMPLETION RULE: When you are done, you MUST call the `finish` tool "
+    "with the final result matching the required schema. Do NOT end with plain text only — "
+    "ending without calling `finish` fails the workflow."
+)
+
+
+async def run_agent_safe(prompt, schema, role, retries=1):
+    """Run an agent with automatic retry if it forgets to call `finish`."""
+    last_err = None
+    for attempt in range(retries + 1):
+        try:
+            suffix = "" if attempt == 0 else "\n\nREMINDER: Previous attempt failed because `finish` was not called. Call `finish` now."
+            return await agent(prompt=prompt + suffix, schema=schema, role=role)
+        except Exception as exc:
+            last_err = exc
+            log(f"[{role}] attempt {attempt + 1} failed: {exc}")
+    raise last_err
+
+
 phase("1. Recon & Surface Mapping")
 log(f"Target: {target} | Mode: {mode}")
 
@@ -51,14 +71,21 @@ Rules:
 - Stay strictly on {target}. Do not probe external hosts.
 - Use run_command with curl to probe live endpoints, headers, robots.txt, openapi/swagger, and response behavior.
 - If source_dir is provided and exists, inspect routes, auth middleware, input handling, and config.
-- Return a concise JSON summary (via finish) with keys:
-  - tech_stack: list of detected technologies
-  - endpoints: list of discovered routes/parameters
-  - priority_targets: top endpoints to test per vulnerability class
+- {FINISH_RULE}
 """
-surface = await agent(
+recon_schema = {
+    "type": "object",
+    "properties": {
+        "tech_stack": {"type": "array", "items": {"type": "string"}},
+        "endpoints": {"type": "array", "items": {"type": "string"}},
+        "priority_targets": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "string"},
+    },
+    "required": ["tech_stack", "endpoints", "priority_targets"],
+}
+surface = await run_agent_safe(
     prompt=recon_prompt,
-    schema={"type": "string"},
+    schema=recon_schema,
     role="Recon & Surface Mapper",
 )
 log("Recon complete.")
@@ -73,19 +100,23 @@ Focus: {track['focus']}
 Mode: {mode}
 
 Discovered surface:
-{surface}
+{json.dumps(surface, ensure_ascii=False, indent=2)}
 
 Rules:
 - Stay strictly on {target}.
 - Test with concrete curl commands via run_command.
 - Only report findings where you observed an actual vulnerable response (include exact curl command, status code, and response snippet).
-- Return a JSON array of candidate findings (or [] if none) via finish.
+- {FINISH_RULE}
 """
-    return await agent(
-        prompt=prompt,
-        schema={"type": "string"},
-        role=f"Hunt: {track['name']}",
-    )
+    try:
+        result = await run_agent_safe(
+            prompt=prompt,
+            schema={"type": "string"},
+            role=f"Hunt: {track['name']}",
+        )
+        return {"track": track["name"], "status": "ok", "findings": result}
+    except Exception as exc:
+        return {"track": track["name"], "status": "error", "error": str(exc), "findings": "[]"}
 
 
 raw_findings = await parallel(tracks, hunt_track)
@@ -103,8 +134,9 @@ Candidate findings:
 {json.dumps(raw_findings, ensure_ascii=False, indent=2)}
 
 Return only CONFIRMED findings (with severity: Critical/High/Medium/Low, exact curl PoC, and observed evidence) and list any rejected false positives separately.
+{FINISH_RULE}
 """
-validated = await agent(
+validated = await run_agent_safe(
     prompt=validate_prompt,
     schema={"type": "string"},
     role="Adversarial Verifier",
@@ -120,8 +152,10 @@ Include:
 
 Validated data:
 {validated}
+
+{FINISH_RULE}
 """
-report = await agent(
+report = await run_agent_safe(
     prompt=report_prompt,
     schema={"type": "string"},
     role="Report Writer",
