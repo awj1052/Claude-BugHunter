@@ -67,3 +67,7 @@ The workflow executes 4 phases:
 2. **Parallel Hunt**: Fans out specialized agents across auth/IDOR, injection (SQLi/XSS/SSTI), SSRF/LFI/redirect, and API/CORS/CSRF.
 3. **Validate**: Runs an adversarial verifier against candidate findings using the 7-Question Gate.
 4. **Report**: Consolidates confirmed findings and exact `curl` PoCs.
+
+If `run_workflow` fails because a child agent repeatedly omits `finish`, fall back
+immediately to **Mode A** (running `invoke_subagent` / `run_command` directly in
+this conversation without `run_workflow`).

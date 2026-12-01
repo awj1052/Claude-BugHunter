@@ -47,17 +47,28 @@ FINISH_RULE = (
 )
 
 
-async def run_agent_safe(prompt, schema, role, retries=1):
-    """Run an agent with automatic retry if it forgets to call `finish`."""
+async def run_agent_safe(prompt, schema, role, retries=2):
+    """Run an agent, keeping context on retry so it can immediately call `finish`."""
+    a = agent(role=role)
     last_err = None
-    for attempt in range(retries + 1):
-        try:
-            suffix = "" if attempt == 0 else "\n\nREMINDER: Previous attempt failed because `finish` was not called. Call `finish` now."
-            return await agent(prompt=prompt + suffix, schema=schema, role=role)
-        except Exception as exc:
-            last_err = exc
-            log(f"[{role}] attempt {attempt + 1} failed: {exc}")
-    raise last_err
+    try:
+        for attempt in range(retries + 1):
+            try:
+                turn_prompt = (
+                    prompt
+                    if attempt == 0
+                    else (
+                        "STOP. Do not run any more tools or output plain text. "
+                        "Call the `finish` tool RIGHT NOW with the result from your previous turn."
+                    )
+                )
+                return await a(turn_prompt, schema)
+            except Exception as exc:
+                last_err = exc
+                log(f"[{role}] attempt {attempt + 1} failed: {exc}")
+        raise last_err
+    finally:
+        del a
 
 
 phase("1. Recon & Surface Mapping")
