@@ -9,6 +9,7 @@ are asked to end with a fenced ```json``` block which we parse into structured d
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 
@@ -21,8 +22,33 @@ BURP_TOOLS = [
 SHELL_TOOLS = ["Bash(curl:*)", "Bash(python3:*)", "Bash(jq:*)", "Bash(openssl:*)", "Bash(base64:*)"]
 
 
-def run_agent(task, skills_on=False, model="claude-sonnet-4-6", max_turns=40, timeout=600):
-    # skills OFF by default: the eval showed they add ~0 capability but cost ~12-15k tokens/agent.
+def _resolve_harness():
+    """Return 'agy' or 'claude' based on CBH_ENGINE_HARNESS or installed binaries."""
+    env = os.environ.get("CBH_ENGINE_HARNESS", "").strip().lower()
+    if env in ("agy", "antigravity"):
+        return "agy"
+    if env == "claude":
+        return "claude"
+    if shutil.which("claude"):
+        return "claude"
+    if shutil.which("agy"):
+        return "agy"
+    return "claude"
+
+
+def _build_cmd(harness, task, skills_on, model, max_turns):
+    """Build CLI command for the selected agent harness."""
+    if harness == "agy":
+        cmd = ["agy", "-p", task, "--dangerously-skip-permissions", "--output-format", "json"]
+        agy_model = os.environ.get("CBH_AGY_MODEL") or (
+            model if model and not model.startswith("claude-") else None
+        )
+        if agy_model:
+            cmd.extend(["--model", agy_model])
+        if not skills_on:
+            cmd.append("--disable-slash-commands")
+        return cmd
+
     has_burp = os.path.exists(MCP_CONFIG)
     config = MCP_CONFIG if has_burp else '{"mcpServers":{}}'
     allowed_tools = SHELL_TOOLS + (BURP_TOOLS if has_burp else [])
@@ -34,18 +60,25 @@ def run_agent(task, skills_on=False, model="claude-sonnet-4-6", max_turns=40, ti
            "--output-format", "json"]
     if not skills_on:
         cmd.append("--disable-slash-commands")
+    return cmd
+
+
+def run_agent(task, skills_on=False, model="claude-sonnet-4-6", max_turns=40, timeout=600, harness=None):
+    # skills OFF by default: the eval showed they add ~0 capability but cost ~12-15k tokens/agent.
+    selected = harness or _resolve_harness()
+    cmd = _build_cmd(selected, task, skills_on, model, max_turns)
     t0 = time.time()
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"result": "", "error": "timeout", "duration_s": round(time.time() - t0, 1)}
     except (FileNotFoundError, OSError) as e:
-        # e.g. the `claude` CLI isn't installed / not on PATH — return a structured
+        # e.g. the CLI isn't installed / not on PATH — return a structured
         # error instead of raising, so a single missing binary can't crash the phase.
         return {"result": "", "error": f"exec:{e}", "duration_s": round(time.time() - t0, 1)}
     try:
         d = json.loads(p.stdout)
-        res = d.get("result") or ""
+        res = d.get("result") or d.get("response") or d.get("text") or ""
         # usage-limit / API errors come back as a short result with no real work
         if "usage limit" in res.lower() or "session limit" in res.lower():
             return {"result": res, "error": "rate-limited", "duration_s": round(time.time() - t0, 1)}
@@ -58,6 +91,9 @@ def run_agent(task, skills_on=False, model="claude-sonnet-4-6", max_turns=40, ti
                 "num_turns": d.get("num_turns"), "error": error,
                 "duration_s": round(time.time() - t0, 1)}
     except Exception as e:
+        if selected == "agy" and p.returncode == 0 and p.stdout.strip():
+            return {"result": p.stdout, "cost_usd": None, "num_turns": None,
+                    "error": None, "duration_s": round(time.time() - t0, 1)}
         return {"result": p.stdout[:300], "error": f"parse:{e}", "duration_s": round(time.time() - t0, 1)}
 
 

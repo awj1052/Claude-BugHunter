@@ -28,6 +28,7 @@ def _resolve_skills_dir():
          Claude Code plugin install (the whole bundle lives in the plugin cache, so
          engine/ and skills/ stay siblings there too).
       3. ~/.claude/skills — the target of the scripts/install.sh copy method.
+      4. ~/.gemini/config/skills — Google AntiGravity skills directory.
     """
     env = os.environ.get("CBH_SKILLS_DIR")
     if env:
@@ -37,7 +38,13 @@ def _resolve_skills_dir():
     )
     if os.path.isdir(bundled):
         return bundled
-    return os.path.expanduser("~/.claude/skills")
+    claude_dir = os.path.expanduser("~/.claude/skills")
+    if os.path.isdir(claude_dir):
+        return claude_dir
+    agy_dir = os.path.expanduser("~/.gemini/config/skills")
+    if os.path.isdir(agy_dir):
+        return agy_dir
+    return claude_dir
 
 
 SKILLS_DIR = _resolve_skills_dir()

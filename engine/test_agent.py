@@ -34,3 +34,18 @@ class AgentResultTests(unittest.TestCase):
         self.assertIsNone(self.run_result(0, result="Completed")["error"])
         result = self.run_result(1, result="Usage limit reached", is_error=True)
         self.assertEqual(result["error"], "rate-limited")
+
+    def test_agy_harness_command_and_plain_text_fallback(self):
+        completed = subprocess.CompletedProcess(
+            args=["agy"], returncode=0,
+            stdout="AGY plain text result", stderr="",
+        )
+        with patch.object(agent.subprocess, "run", return_value=completed) as mock_run:
+            res = agent.run_agent("Synthetic task", harness="agy")
+        cmd = mock_run.call_args[0][0]
+        self.assertEqual(cmd[0], "agy")
+        self.assertIn("--output-format", cmd)
+        self.assertIn("--disable-slash-commands", cmd)
+        self.assertNotIn("--model", cmd)
+        self.assertIsNone(res["error"])
+        self.assertEqual(res["result"], "AGY plain text result")
